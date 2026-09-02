@@ -1,14 +1,15 @@
 /**
- * Procedural Web Audio Synthesizer for Chain Reaction
- * 100% self-contained, no external audio files required.
+ * High-Performance Procedural Web Audio Synthesizer for Chain Reaction
+ * Pre-caches audio buffers to eliminate Garbage Collection lag.
  */
 class SoundEngine {
   private ctx: AudioContext | null = null;
   private isMuted: boolean = false;
   private volume: number = 0.6;
+  private cachedNoiseBuffer: AudioBuffer | null = null;
 
   constructor() {
-    // AudioContext will be initialized on first user interaction to comply with browser autoplay policies
+    // AudioContext will be initialized on first user interaction
   }
 
   private initContext() {
@@ -16,11 +17,25 @@ class SoundEngine {
       const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
       if (AudioCtx) {
         this.ctx = new AudioCtx();
+        this.generateNoiseBuffer();
       }
     }
     if (this.ctx && this.ctx.state === 'suspended') {
       this.ctx.resume();
     }
+  }
+
+  private generateNoiseBuffer() {
+    if (!this.ctx || this.cachedNoiseBuffer) return;
+    try {
+      const bufferSize = Math.floor(this.ctx.sampleRate * 0.08);
+      const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
+      const output = buffer.getChannelData(0);
+      for (let i = 0; i < bufferSize; i++) {
+        output[i] = Math.random() * 2 - 1;
+      }
+      this.cachedNoiseBuffer = buffer;
+    } catch {}
   }
 
   public setMuted(muted: boolean) {
@@ -97,31 +112,26 @@ class SoundEngine {
       osc.start(now);
       osc.stop(now + 0.2);
 
-      // 2. Punchy noise burst
-      const bufferSize = this.ctx.sampleRate * 0.08;
-      const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
-      const output = buffer.getChannelData(0);
-      for (let i = 0; i < bufferSize; i++) {
-        output[i] = Math.random() * 2 - 1;
+      // 2. Punchy noise burst (using pre-cached buffer)
+      if (this.cachedNoiseBuffer) {
+        const whiteNoise = this.ctx.createBufferSource();
+        whiteNoise.buffer = this.cachedNoiseBuffer;
+
+        const filter = this.ctx.createBiquadFilter();
+        filter.type = 'lowpass';
+        filter.frequency.setValueAtTime(800 + cascadeIndex * 150, now);
+        filter.frequency.exponentialRampToValueAtTime(100, now + 0.08);
+
+        const noiseGain = this.ctx.createGain();
+        noiseGain.gain.setValueAtTime(this.volume * 0.3, now);
+        noiseGain.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
+
+        whiteNoise.connect(filter);
+        filter.connect(noiseGain);
+        noiseGain.connect(this.ctx.destination);
+
+        whiteNoise.start(now);
       }
-
-      const whiteNoise = this.ctx.createBufferSource();
-      whiteNoise.buffer = buffer;
-
-      const filter = this.ctx.createBiquadFilter();
-      filter.type = 'lowpass';
-      filter.frequency.setValueAtTime(800 + cascadeIndex * 150, now);
-      filter.frequency.exponentialRampToValueAtTime(100, now + 0.08);
-
-      const noiseGain = this.ctx.createGain();
-      noiseGain.gain.setValueAtTime(this.volume * 0.3, now);
-      noiseGain.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
-
-      whiteNoise.connect(filter);
-      filter.connect(noiseGain);
-      noiseGain.connect(this.ctx.destination);
-
-      whiteNoise.start(now);
     } catch (e) {
       console.warn('Audio playback error', e);
     }

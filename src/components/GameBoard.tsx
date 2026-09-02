@@ -15,6 +15,51 @@ interface GameBoardProps {
   currentStepData: CascadeStep | null;
 }
 
+// Global offscreen sprite cache for zero-allocation 3D orb rendering
+const orbSpriteCache = new Map<string, HTMLCanvasElement>();
+
+function getOrCreateOrbSprite(hexColor: string, size: number): HTMLCanvasElement {
+  const roundedSize = Math.max(16, Math.min(256, Math.round(size)));
+  const cacheKey = `${hexColor}_${roundedSize}`;
+
+  let cached = orbSpriteCache.get(cacheKey);
+  if (cached) return cached;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = roundedSize;
+  canvas.height = roundedSize;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return canvas;
+
+  const half = roundedSize / 2;
+  const radius = half * 0.92;
+
+  // 3D Specular Spherical Gradient
+  const grad = ctx.createRadialGradient(
+    half - radius * 0.3,
+    half - radius * 0.35,
+    radius * 0.05,
+    half,
+    half,
+    radius
+  );
+
+  grad.addColorStop(0, '#ffffff');
+  grad.addColorStop(0.2, hexColor);
+  grad.addColorStop(0.85, hexColor);
+  grad.addColorStop(1, '#050505');
+
+  ctx.beginPath();
+  ctx.arc(half, half, radius, 0, Math.PI * 2);
+  ctx.fillStyle = grad;
+  ctx.shadowColor = hexColor;
+  ctx.shadowBlur = 6;
+  ctx.fill();
+
+  orbSpriteCache.set(cacheKey, canvas);
+  return canvas;
+}
+
 export const GameBoard: React.FC<GameBoardProps> = ({
   grid,
   players,
@@ -40,10 +85,38 @@ export const GameBoard: React.FC<GameBoardProps> = ({
   const animationFrameRef = useRef<number | null>(null);
   const rotationAngleRef = useRef<number>(0);
 
+  // Mutable refs for zero-overhead continuous 60 FPS rendering
+  const gridRef = useRef(grid);
+  const playersRef = useRef(players);
+  const activePlayerRef = useRef(activePlayer);
+  const themeRef = useRef(theme);
+  const isAnimatingRef = useRef(isAnimating);
+  const isMyTurnRef = useRef(isMyTurn);
+  const lastMoveRef = useRef(lastMove);
+  const hoveredCellRef = useRef(hoveredCell);
+  const selectedCellRef = useRef(selectedCell);
+  const boardSizeRef = useRef(boardSize);
+
+  // Keep refs in sync with incoming props
+  gridRef.current = grid;
+  playersRef.current = players;
+  activePlayerRef.current = activePlayer;
+  themeRef.current = theme;
+  isAnimatingRef.current = isAnimating;
+  isMyTurnRef.current = isMyTurn;
+  lastMoveRef.current = lastMove;
+  hoveredCellRef.current = hoveredCell;
+  selectedCellRef.current = selectedCell;
+  boardSizeRef.current = boardSize;
+
   const rows = grid.length;
   const cols = grid[0].length;
+  const rowsRef = useRef(rows);
+  const colsRef = useRef(cols);
+  rowsRef.current = rows;
+  colsRef.current = cols;
 
-  // Measure container and compute exact fitted dimensions preserving aspect ratio with generous mobile clearance
+  // Measure container and compute exact fitted dimensions preserving aspect ratio
   const updateBoardDimensions = useCallback(() => {
     const container = containerRef.current;
     if (!container) return;
@@ -53,7 +126,7 @@ export const GameBoard: React.FC<GameBoardProps> = ({
 
     if (containerWidth <= 0 || containerHeight <= 0) return;
 
-    // Generous safe padding (24px horizontal, 28px vertical) to guarantee bottom row & wall glow are 100% visible
+    // Generous safe padding (20px horizontal, 28px vertical) for mobile clearance
     const maxW = Math.max(50, containerWidth - 20);
     const maxH = Math.max(50, containerHeight - 28);
 
@@ -65,10 +138,12 @@ export const GameBoard: React.FC<GameBoardProps> = ({
       targetW = targetH * (cols / rows);
     }
 
-    setBoardSize({
+    const nextSize = {
       width: Math.floor(targetW),
       height: Math.floor(targetH),
-    });
+    };
+    setBoardSize(nextSize);
+    boardSizeRef.current = nextSize;
   }, [rows, cols]);
 
   useEffect(() => {
@@ -91,7 +166,7 @@ export const GameBoard: React.FC<GameBoardProps> = ({
     };
   }, [updateBoardDimensions]);
 
-  // Clear selected cell if active player changes or turn ends
+  // Clear selected cell if active player changes
   useEffect(() => {
     setSelectedCell(null);
   }, [activePlayer.id]);
@@ -100,12 +175,14 @@ export const GameBoard: React.FC<GameBoardProps> = ({
   useEffect(() => {
     if (!currentStepData) return;
 
-    const cellWidth = boardSize.width / cols;
-    const cellHeight = boardSize.height / rows;
+    const curCols = colsRef.current;
+    const curRows = rowsRef.current;
+    const cellWidth = boardSizeRef.current.width / curCols;
+    const cellHeight = boardSizeRef.current.height / curRows;
 
     const newFlyingOrbs: FlyingOrb[] = [];
     currentStepData.flyingOrbs.forEach((fo, idx) => {
-      const player = players.find((p) => p.id === fo.playerId) || activePlayer;
+      const player = playersRef.current.find((p) => p.id === fo.playerId) || activePlayerRef.current;
       const startX = (fo.fromCol + 0.5) * cellWidth;
       const startY = (fo.fromRow + 0.5) * cellHeight;
       const targetX = (fo.toCol + 0.5) * cellWidth;
@@ -130,11 +207,11 @@ export const GameBoard: React.FC<GameBoardProps> = ({
 
     // Spawn explosion particle bursts
     currentStepData.explodingCells.forEach((exp) => {
-      const expPlayer = players.find((p) => p.id === exp.playerId) || activePlayer;
+      const expPlayer = playersRef.current.find((p) => p.id === exp.playerId) || activePlayerRef.current;
       const originX = (exp.col + 0.5) * cellWidth;
       const originY = (exp.row + 0.5) * cellHeight;
 
-      for (let i = 0; i < 18; i++) {
+      for (let i = 0; i < 14; i++) {
         const angle = Math.random() * Math.PI * 2;
         const speed = 2 + Math.random() * 4.5;
         particlesRef.current.push({
@@ -145,30 +222,52 @@ export const GameBoard: React.FC<GameBoardProps> = ({
           radius: 2 + Math.random() * 2.5,
           color: expPlayer.glowColor || expPlayer.color,
           alpha: 1,
-          decay: 0.03 + Math.random() * 0.04,
+          decay: 0.035 + Math.random() * 0.04,
         });
       }
     });
-  }, [currentStepData, rows, cols, players, activePlayer, boardSize]);
+  }, [currentStepData]);
 
-  // Main Canvas Render Loop (60 FPS) with DPI scale support
+  // UNINTERRUPTED CONTINUOUS 60 FPS Canvas Render Loop (Zero Garbage Collection overhead)
   useEffect(() => {
     let lastTime = performance.now();
+    let isRunning = true;
 
     const render = (time: number) => {
-      const dt = (time - lastTime) / 1000;
+      if (!isRunning) return;
+
+      const dt = Math.min((time - lastTime) / 1000, 0.1);
       lastTime = time;
 
       rotationAngleRef.current += dt * 2.5;
 
       const canvas = canvasRef.current;
-      if (!canvas) return;
-      const ctx = canvas.getContext('2d');
-      if (!ctx) return;
+      if (!canvas) {
+        animationFrameRef.current = requestAnimationFrame(render);
+        return;
+      }
+
+      const ctx = canvas.getContext('2d', { alpha: false });
+      if (!ctx) {
+        animationFrameRef.current = requestAnimationFrame(render);
+        return;
+      }
+
+      const curGrid = gridRef.current;
+      const curRows = rowsRef.current;
+      const curCols = colsRef.current;
+      const curTheme = themeRef.current;
+      const curPlayers = playersRef.current;
+      const curActivePlayer = activePlayerRef.current;
+      const curLastMove = lastMoveRef.current;
+      const curHoveredCell = hoveredCellRef.current;
+      const curSelectedCell = selectedCellRef.current;
+      const curIsAnimating = isAnimatingRef.current;
+      const curIsMyTurn = isMyTurnRef.current;
 
       const dpr = window.devicePixelRatio || 1;
-      const cssWidth = boardSize.width;
-      const cssHeight = boardSize.height;
+      const cssWidth = boardSizeRef.current.width;
+      const cssHeight = boardSizeRef.current.height;
 
       const targetBufferW = Math.round(cssWidth * dpr);
       const targetBufferH = Math.round(cssHeight * dpr);
@@ -180,107 +279,86 @@ export const GameBoard: React.FC<GameBoardProps> = ({
       ctx.save();
       ctx.scale(dpr, dpr);
 
-      const cellWidth = cssWidth / cols;
-      const cellHeight = cssHeight / rows;
+      const cellWidth = cssWidth / curCols;
+      const cellHeight = cssHeight / curRows;
       const baseRadius = Math.min(cellWidth, cellHeight) * 0.23;
+      const spriteDiameter = Math.max(20, Math.round(baseRadius * 2 * dpr));
 
-      ctx.clearRect(0, 0, cssWidth, cssHeight);
+      // 0. Fill Background
+      ctx.fillStyle = curTheme.boardBg || '#020617';
+      ctx.fillRect(0, 0, cssWidth, cssHeight);
 
       // 1. Draw Grid Lines
-      ctx.strokeStyle = theme.gridLineColor;
-      ctx.lineWidth = theme.gridLineWidth;
+      ctx.strokeStyle = curTheme.gridLineColor;
+      ctx.lineWidth = curTheme.gridLineWidth;
 
       ctx.beginPath();
-      for (let c = 0; c <= cols; c++) {
+      for (let c = 0; c <= curCols; c++) {
         const x = c * cellWidth;
         ctx.moveTo(x, 0);
         ctx.lineTo(x, cssHeight);
       }
-      for (let r = 0; r <= rows; r++) {
+      for (let r = 0; r <= curRows; r++) {
         const y = r * cellHeight;
         ctx.moveTo(0, y);
         ctx.lineTo(cssWidth, y);
       }
       ctx.stroke();
 
-      // 2. Draw Last Move Highlight - Bottom Plate
-      if (lastMove && lastMove.row >= 0 && lastMove.row < rows && lastMove.col >= 0 && lastMove.col < cols) {
-        const lx = lastMove.col * cellWidth;
-        const ly = lastMove.row * cellHeight;
+      // 2. Draw Last Move Highlight - Background Plate
+      if (
+        curLastMove &&
+        curLastMove.row >= 0 &&
+        curLastMove.row < curRows &&
+        curLastMove.col >= 0 &&
+        curLastMove.col < curCols
+      ) {
+        const lx = curLastMove.col * cellWidth;
+        const ly = curLastMove.row * cellHeight;
 
-        // Bright high-visibility background fill
-        ctx.fillStyle = `${lastMove.color}35`;
+        ctx.fillStyle = `${curLastMove.color}35`;
         ctx.fillRect(lx + 1.5, ly + 1.5, cellWidth - 3, cellHeight - 3);
 
-        // Animated inner glow box
-        ctx.strokeStyle = `${lastMove.color}`;
+        ctx.strokeStyle = `${curLastMove.color}`;
         ctx.lineWidth = 2;
         ctx.strokeRect(lx + 2.5, ly + 2.5, cellWidth - 5, cellHeight - 5);
       }
 
-      // 3. Draw Hover & Selection highlights (only if user turn and not animating)
-      if (!isAnimating && isMyTurn) {
-        if (hoveredCell) {
-          const { row: hr, col: hc } = hoveredCell;
-          ctx.fillStyle = theme.cellHoverColor;
+      // 3. Draw Hover & Selection highlights
+      if (!curIsAnimating && curIsMyTurn) {
+        if (curHoveredCell) {
+          const { row: hr, col: hc } = curHoveredCell;
+          ctx.fillStyle = curTheme.cellHoverColor;
           ctx.fillRect(hc * cellWidth, hr * cellHeight, cellWidth, cellHeight);
         }
 
-        if (selectedCell) {
-          const { row: sr, col: sc } = selectedCell;
+        if (curSelectedCell) {
+          const { row: sr, col: sc } = curSelectedCell;
           const sx = sc * cellWidth;
           const sy = sr * cellHeight;
 
-          ctx.strokeStyle = activePlayer.color;
+          ctx.strokeStyle = curActivePlayer.color;
           ctx.lineWidth = 3;
           ctx.strokeRect(sx + 2, sy + 2, cellWidth - 4, cellHeight - 4);
 
-          ctx.fillStyle = `${activePlayer.color}25`;
+          ctx.fillStyle = `${curActivePlayer.color}25`;
           ctx.fillRect(sx, sy, cellWidth, cellHeight);
         }
       }
 
-      // Helper function to draw a shaded 3D sphere orb
-      const draw3DSphere = (cx: number, cy: number, radius: number, hexColor: string, pulse: number = 1) => {
-        const r = radius * pulse;
-        if (r <= 0) return;
+      // 4. Draw Orbs via Pre-cached Offscreen Sprites (Zero GC allocation!)
+      for (let r = 0; r < curRows; r++) {
+        for (let c = 0; c < curCols; c++) {
+          const cell = curGrid[r]?.[c];
+          if (!cell || cell.playerId === null || cell.orbs === 0) continue;
 
-        const grad = ctx.createRadialGradient(
-          cx - r * 0.3,
-          cy - r * 0.35,
-          r * 0.05,
-          cx,
-          cy,
-          r
-        );
-
-        grad.addColorStop(0, '#ffffff');
-        grad.addColorStop(0.2, hexColor);
-        grad.addColorStop(0.85, hexColor);
-        grad.addColorStop(1, '#050505');
-
-        ctx.beginPath();
-        ctx.arc(cx, cy, r, 0, Math.PI * 2);
-        ctx.fillStyle = grad;
-        ctx.shadowColor = hexColor;
-        ctx.shadowBlur = 8;
-        ctx.fill();
-        ctx.shadowBlur = 0;
-      };
-
-      // 4. Draw Orbs in Grid Cells
-      for (let r = 0; r < rows; r++) {
-        for (let c = 0; c < cols; c++) {
-          const cell = grid[r][c];
-          if (cell.playerId === null || cell.orbs === 0) continue;
-
-          const player = players.find((p) => p.id === cell.playerId) || activePlayer;
+          const player = curPlayers.find((p) => p.id === cell.playerId) || curActivePlayer;
+          const orbSprite = getOrCreateOrbSprite(player.color, spriteDiameter);
           const cellCenterX = (c + 0.5) * cellWidth;
           const cellCenterY = (r + 0.5) * cellHeight;
           const orbs = cell.orbs;
           const isCritical = orbs >= cell.criticalMass - 1;
 
-          // Subtle vibration effect near critical mass
           const jitterX = isCritical ? (Math.random() - 0.5) * 1.5 : 0;
           const jitterY = isCritical ? (Math.random() - 0.5) * 1.5 : 0;
           const cx = cellCenterX + jitterX;
@@ -288,46 +366,54 @@ export const GameBoard: React.FC<GameBoardProps> = ({
 
           if (orbs === 1) {
             const pulse = 1 + Math.sin(time * 0.003) * 0.04;
-            draw3DSphere(cx, cy, baseRadius, player.color, pulse);
+            const r1 = baseRadius * pulse;
+            ctx.drawImage(orbSprite, cx - r1, cy - r1, r1 * 2, r1 * 2);
           } else if (orbs === 2) {
             const dist = baseRadius * 0.75;
             const angle = rotationAngleRef.current;
+            const r2 = baseRadius * 0.9;
+
             const x1 = cx + Math.cos(angle) * dist;
             const y1 = cy + Math.sin(angle) * dist;
             const x2 = cx - Math.cos(angle) * dist;
             const y2 = cy - Math.sin(angle) * dist;
 
-            draw3DSphere(x1, y1, baseRadius * 0.9, player.color);
-            draw3DSphere(x2, y2, baseRadius * 0.9, player.color);
+            ctx.drawImage(orbSprite, x1 - r2, y1 - r2, r2 * 2, r2 * 2);
+            ctx.drawImage(orbSprite, x2 - r2, y2 - r2, r2 * 2, r2 * 2);
           } else if (orbs >= 3) {
             const dist = baseRadius * 0.85;
             const angle = rotationAngleRef.current * 1.2;
+            const r3 = baseRadius * 0.85;
 
             for (let i = 0; i < 3; i++) {
               const a = angle + (i * Math.PI * 2) / 3;
               const ox = cx + Math.cos(a) * dist;
               const oy = cy + Math.sin(a) * dist;
-              draw3DSphere(ox, oy, baseRadius * 0.85, player.color);
+              ctx.drawImage(orbSprite, ox - r3, oy - r3, r3 * 2, r3 * 2);
             }
           }
         }
       }
 
-      // 5. Draw Last Move Highlight - Top High-Visibility Neon Frame & Radar Ping
-      if (lastMove && lastMove.row >= 0 && lastMove.row < rows && lastMove.col >= 0 && lastMove.col < cols) {
-        const lx = lastMove.col * cellWidth;
-        const ly = lastMove.row * cellHeight;
+      // 5. Draw Last Move Highlight - Top Neon Frame & Radar Ping
+      if (
+        curLastMove &&
+        curLastMove.row >= 0 &&
+        curLastMove.row < curRows &&
+        curLastMove.col >= 0 &&
+        curLastMove.col < curCols
+      ) {
+        const lx = curLastMove.col * cellWidth;
+        const ly = curLastMove.row * cellHeight;
         const lcx = lx + cellWidth * 0.5;
         const lcy = ly + cellHeight * 0.5;
 
         // Glowing outer border box
-        ctx.strokeStyle = lastMove.color;
+        ctx.strokeStyle = curLastMove.color;
         ctx.lineWidth = 3;
-        ctx.shadowColor = lastMove.color;
-        ctx.shadowBlur = 12;
         ctx.strokeRect(lx + 2, ly + 2, cellWidth - 4, cellHeight - 4);
 
-        // Bold corner markers for extra pop on small mobile screens
+        // Bold corner markers for small mobile screens
         const pad = 2;
         const cornerLen = Math.min(cellWidth, cellHeight) * 0.32;
         ctx.lineWidth = 3.5;
@@ -350,19 +436,17 @@ export const GameBoard: React.FC<GameBoardProps> = ({
         ctx.lineTo(lx + cellWidth - pad, ly + cellHeight - pad - cornerLen);
         ctx.stroke();
 
-        // Expanding radar pulse ring around the target cell
+        // Expanding radar pulse ring
         const radarProgress = (time % 1200) / 1200;
         const maxRadarRadius = Math.min(cellWidth, cellHeight) * 0.48;
         const radarRadius = maxRadarRadius * (0.3 + radarProgress * 0.7);
         ctx.beginPath();
         ctx.arc(lcx, lcy, radarRadius, 0, Math.PI * 2);
-        ctx.strokeStyle = lastMove.color;
+        ctx.strokeStyle = curLastMove.color;
         ctx.lineWidth = 2 * (1 - radarProgress);
         ctx.globalAlpha = (1 - radarProgress) * 0.8;
         ctx.stroke();
         ctx.globalAlpha = 1;
-
-        ctx.shadowBlur = 0;
       }
 
       // 6. Update & Draw Flying Projectiles during cascade
@@ -375,14 +459,16 @@ export const GameBoard: React.FC<GameBoardProps> = ({
           const currentX = fo.startX + (fo.targetX - fo.startX) * fo.progress;
           const currentY = fo.startY + (fo.targetY - fo.startY) * fo.progress;
           const arcOffset = Math.sin(fo.progress * Math.PI) * -10;
+          const flySprite = getOrCreateOrbSprite(fo.color, spriteDiameter);
+          const flyR = baseRadius * 0.8;
 
-          draw3DSphere(currentX, currentY + arcOffset, baseRadius * 0.8, fo.color, 1.1);
+          ctx.drawImage(flySprite, currentX - flyR, currentY + arcOffset - flyR, flyR * 2, flyR * 2);
           remainingFlying.push(fo);
         }
       }
       flyingOrbsRef.current = remainingFlying;
 
-      // 7. Update & Draw Particles
+      // 7. Update & Draw Explosion Particles
       const remainingParticles: ExplosionParticle[] = [];
       for (const p of particlesRef.current) {
         p.x += p.vx;
@@ -409,15 +495,16 @@ export const GameBoard: React.FC<GameBoardProps> = ({
     animationFrameRef.current = requestAnimationFrame(render);
 
     return () => {
+      isRunning = false;
       if (animationFrameRef.current) {
         cancelAnimationFrame(animationFrameRef.current);
       }
     };
-  }, [grid, rows, cols, players, activePlayer, theme, isAnimating, isMyTurn, lastMove, hoveredCell, selectedCell, boardSize]);
+  }, []); // Run single continuous loop on mount
 
   // Click & Touch handling
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (isAnimating || !isMyTurn) return;
+    if (isAnimatingRef.current || !isMyTurnRef.current) return;
 
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -426,17 +513,22 @@ export const GameBoard: React.FC<GameBoardProps> = ({
     const x = e.clientX - rect.left;
     const y = e.clientY - rect.top;
 
-    const col = Math.floor((x / rect.width) * cols);
-    const row = Math.floor((y / rect.height) * rows);
+    const curCols = colsRef.current;
+    const curRows = rowsRef.current;
+    const col = Math.floor((x / rect.width) * curCols);
+    const row = Math.floor((y / rect.height) * curRows);
 
-    if (row < 0 || row >= rows || col < 0 || col >= cols) return;
+    if (row < 0 || row >= curRows || col < 0 || col >= curCols) return;
 
-    const cell = grid[row][col];
-    const isValid = cell.playerId === null || cell.playerId === activePlayer.id || cell.orbs === 0;
+    const cell = gridRef.current[row]?.[col];
+    if (!cell) return;
+
+    const curActiveId = activePlayerRef.current.id;
+    const isValid = cell.playerId === null || cell.playerId === curActiveId || cell.orbs === 0;
     if (!isValid) return;
 
     if (confirmMoves) {
-      if (selectedCell && selectedCell.row === row && selectedCell.col === col) {
+      if (selectedCellRef.current && selectedCellRef.current.row === row && selectedCellRef.current.col === col) {
         soundEngine.playPlaceOrb();
         setSelectedCell(null);
         onCellClick(row, col);
@@ -451,7 +543,7 @@ export const GameBoard: React.FC<GameBoardProps> = ({
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (isAnimating || !isMyTurn) return;
+    if (isAnimatingRef.current || !isMyTurnRef.current) return;
 
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -460,10 +552,12 @@ export const GameBoard: React.FC<GameBoardProps> = ({
     const x = e.clientX - rect.left;
     const y = e.clientY - rect.top;
 
-    const col = Math.floor((x / rect.width) * cols);
-    const row = Math.floor((y / rect.height) * rows);
+    const curCols = colsRef.current;
+    const curRows = rowsRef.current;
+    const col = Math.floor((x / rect.width) * curCols);
+    const row = Math.floor((y / rect.height) * curRows);
 
-    if (row >= 0 && row < rows && col >= 0 && col < cols) {
+    if (row >= 0 && row < curRows && col >= 0 && col < curCols) {
       setHoveredCell({ row, col });
     } else {
       setHoveredCell(null);
