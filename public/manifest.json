@@ -1,0 +1,19 @@
+{
+  "name": "Chain Reaction - Strategy Game",
+  "short_name": "ChainReaction",
+  "description": "Chain Reaction 2-8 players, Impossible AI mode, Real-time Online Multiplayer, and 3D Orbs!",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#020617",
+  "theme_color": "#020617",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "192x192 512x512",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

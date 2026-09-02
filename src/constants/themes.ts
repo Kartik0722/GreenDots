@@ -1,0 +1,81 @@
+import { ThemeConfig } from '../types/game';
+
+export const THEMES: Record<string, ThemeConfig> = {
+  ocean: {
+    id: 'ocean',
+    name: 'Ocean (Classic)',
+    boardBg: 'radial-gradient(ellipse at center, #0052a3 0%, #002b55 50%, #001428 100%)',
+    gridLineColor: 'rgba(56, 189, 248, 0.25)',
+    gridLineWidth: 1.5,
+    cellHoverColor: 'rgba(56, 189, 248, 0.15)',
+    wallGlow: 'rgba(14, 165, 233, 0.4)',
+    hudBg: 'bg-slate-900/90 border-sky-500/30',
+    textColor: 'text-sky-100',
+  },
+  dark: {
+    id: 'dark',
+    name: 'Deep Space',
+    boardBg: 'radial-gradient(ellipse at center, #1e293b 0%, #0f172a 60%, #020617 100%)',
+    gridLineColor: 'rgba(148, 163, 184, 0.2)',
+    gridLineWidth: 1.5,
+    cellHoverColor: 'rgba(255, 255, 255, 0.1)',
+    wallGlow: 'rgba(99, 102, 241, 0.3)',
+    hudBg: 'bg-slate-950/90 border-slate-700/40',
+    textColor: 'text-slate-100',
+  },
+  cyberpunk: {
+    id: 'cyberpunk',
+    name: 'Cyberpunk Neon',
+    boardBg: 'radial-gradient(ellipse at center, #2e0854 0%, #15002a 60%, #080010 100%)',
+    gridLineColor: 'rgba(236, 72, 153, 0.35)',
+    gridLineWidth: 2,
+    cellHoverColor: 'rgba(236, 72, 153, 0.2)',
+    wallGlow: 'rgba(244, 63, 94, 0.6)',
+    hudBg: 'bg-purple-950/90 border-pink-500/40',
+    textColor: 'text-pink-100',
+  },
+  emerald: {
+    id: 'emerald',
+    name: 'Emerald Matrix',
+    boardBg: 'radial-gradient(ellipse at center, #064e3b 0%, #022c22 60%, #01140f 100%)',
+    gridLineColor: 'rgba(52, 211, 153, 0.3)',
+    gridLineWidth: 1.5,
+    cellHoverColor: 'rgba(52, 211, 153, 0.2)',
+    wallGlow: 'rgba(16, 185, 129, 0.5)',
+    hudBg: 'bg-emerald-950/90 border-emerald-500/30',
+    textColor: 'text-emerald-100',
+  },
+  ember: {
+    id: 'ember',
+    name: 'Sunset Ember',
+    boardBg: 'radial-gradient(ellipse at center, #7c2d12 0%, #431407 60%, #1a0602 100%)',
+    gridLineColor: 'rgba(251, 146, 60, 0.3)',
+    gridLineWidth: 1.5,
+    cellHoverColor: 'rgba(251, 146, 60, 0.2)',
+    wallGlow: 'rgba(249, 115, 22, 0.5)',
+    hudBg: 'bg-amber-950/90 border-orange-500/30',
+    textColor: 'text-orange-100',
+  },
+  amoled: {
+    id: 'amoled',
+    name: 'AMOLED Pure Black',
+    boardBg: '#000000',
+    gridLineColor: 'rgba(255, 255, 255, 0.15)',
+    gridLineWidth: 1.2,
+    cellHoverColor: 'rgba(255, 255, 255, 0.1)',
+    wallGlow: 'rgba(255, 255, 255, 0.25)',
+    hudBg: 'bg-black/90 border-white/20',
+    textColor: 'text-neutral-100',
+  },
+};
+
+export const DEFAULT_PLAYER_COLORS = [
+  { name: 'Emerald Green', color: '#00e676', glow: '#69f0ae' }, // Player 1 (like reference photo)
+  { name: 'Crimson Red', color: '#ff1744', glow: '#ff5252' },   // Player 2 (like reference photo)
+  { name: 'Electric Blue', color: '#00b0ff', glow: '#40c4ff' },
+  { name: 'Neon Yellow', color: '#ffd600', glow: '#ffff00' },
+  { name: 'Electric Purple', color: '#d500f9', glow: '#e040fb' },
+  { name: 'Blaze Orange', color: '#ff6d00', glow: '#ff9100' },
+  { name: 'Vibrant Cyan', color: '#00e5ff', glow: '#18ffff' },
+  { name: 'Hot Pink', color: '#f50057', glow: '#ff4081' },
+];
